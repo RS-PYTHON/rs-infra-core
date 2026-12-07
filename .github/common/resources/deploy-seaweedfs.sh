@@ -42,6 +42,7 @@ helm repo add seaweedfs https://seaweedfs.github.io/seaweedfs/helm
 helm repo update seaweedfs
 kubectl create namespace seaweedfs
 kubectl apply -f "${TEST_DIR}/seaweedfs-s3-secret.yaml"
+# The --version below is updated by Renovate for each new SeaweedFS Helm chart release (see .github/renovate.json5)
 helm install seaweedfs seaweedfs/seaweedfs --namespace seaweedfs --wait --timeout=180s \
   --version 4.48.0 \
   --set master.affinity="" \
