@@ -600,9 +600,13 @@ sed 's#prefect3worker.monitoring.name#prefect3worker.monitoringplayground.name#g
 
 ### Duplicate the app dask-gateway
 
-#### Deplicate the folder
+#### Duplicate the folder
 
 Duplicate `~/rs-workflow-env/apps/dask-gateway` to `~/rs-workflow-env/apps/dask-gateway-playground`.
+
+> **Important (avoid overwriting cluster-scoped resources):** The Helm chart creates cluster-scoped `ClusterRole` and `ClusterRoleBinding` resources named `api-<fullname>`, `controller-<fullname>`, and `traefik-<fullname>`, whose `ClusterRoleBinding` subjects point to the release namespace.
+>
+> Because `kustomization.yaml` uses `releaseName: '{{ app_name }}'` (derived from the folder name), you **must** use a distinct folder name (e.g. `dask-gateway-playground`, not `dask-gateway`) — or set a distinct `fullnameOverride` in `values.yaml`. Otherwise, deploying the new instance will overwrite the existing `dask-gateway` `ClusterRole` and `ClusterRoleBinding` resources and break the original `dask-gateway`.
 
 #### Shared volume (ReadWriteMany)
 
@@ -636,7 +640,7 @@ spec:
   storageClassName: csi-manila-nfs
 ```
 
-Note: the namming convention is `<cluster-name>-<user-group>-<id>`. Another valid value for the name could be `rs-dev-cluster-cs-01`.
+Note: the naming convention is `<cluster-name>-<user-group>-<id>`. Another valid value for the name could be `rs-dev-cluster-cs-01`.
 
 #### Replace `jupyterhub.ops` by `jupyterhub.playground`
 
@@ -649,15 +653,30 @@ For e.g. with sed :
 
 ```Bash
 sed 's#jupyterhub.ops#jupyterhub.playground#g' -i ~/rs-workflow-env/apps/dask-gateway-playground/values.yaml
+sed 's#jupyterhub.ops#jupyterhub.playground#g' -i ~/rs-workflow-env/apps/dask-gateway-playground/httproute.yaml
 ```
+
+In `~/rs-workflow-env/apps/dask-gateway-playground/httproute.yaml`, also update:
+- `parentRefs[].namespace` from `dask-gateway` to `playground` (matching the `ListenerSet` in `playground`),
+- `backendRefs[].name` from `traefik-dask-gateway` to `traefik-dask-gateway-playground`,
+- the path `RegularExpression` so it matches `playground` instead of `dask-gateway`.
 
 #### Replace the namespace
 
 ##### kustomization.yaml
 
-Replace `namespace: dask-gateway` by `namespace: playground` in the following file :
+Replace **both** occurrences of `namespace: dask-gateway` (the top-level Kustomize `namespace` **and** `helmCharts[].namespace`) by `namespace: playground` in `~/rs-workflow-env/apps/dask-gateway-playground/kustomization.yaml`.
 
-- `~/rs-workflow-env/apps/dask-gateway-playground/kustomization.yaml`
+> **Important (Traefik dynamic `IngressRoute` middleware namespace):** Kustomize rewrites `metadata.namespace` on generated manifests, but it does **not** rewrite the Python configuration inside `ConfigMap/controller-<fullname>` (`dask_gateway_config.py`). That file is rendered by Helm using `.Release.Namespace` (i.e. `helmCharts[].namespace`):
+>
+> ```python
+> c.KubeController.proxy_web_middlewares = [
+>   {"name": 'clusters-prefix-dask-gateway-playground',
+>    "namespace": 'playground'}
+> ]
+> ```
+>
+> If `helmCharts[].namespace` is left as `dask-gateway` (even when `fullnameOverride` or a different `releaseName` is set), the dynamic `IngressRoute`s created by the controller for Dask clusters will reference the Traefik `Middleware` from the `dask-gateway` namespace. Because Traefik runs with `--providers.kubernetescrd.allowcrossnamespace=false`, Traefik will reject those routes with `middleware dask-gateway/... is not in the IngressRoute namespace playground`.
 
 For e.g. with sed :
 
@@ -665,9 +684,23 @@ For e.g. with sed :
 sed 's#namespace: dask-gateway#namespace: playground#g' -i ~/rs-workflow-env/apps/dask-gateway-playground/kustomization.yaml
 ```
 
+Verify that `~/rs-workflow-env/apps/dask-gateway-playground/kustomization.yaml` has both `namespace: playground` entries and `releaseName: '{{ app_name }}'`:
+
+```YAML
+namespace: playground
+
+helmCharts:
+- name: dask-gateway
+  namespace: playground
+  releaseName: '{{ app_name }}'
+  repo: https://helm.dask.org/
+  valuesFile: values.yaml
+  version: 2026.3.0
+```
+
 ##### values.yaml
 
-We need to disable to ability to change the namespace for the user, so the dask clusters will spawn in the same namespace as the dask gateway. That way, the dask clusters will only spawn in the user group's namespace.
+We need to disable the ability to change the namespace for the user, so the dask clusters will spawn in the same namespace as the dask gateway. That way, the dask clusters will only spawn in the user group's namespace, and their dynamic `IngressRoute`s will always be in the same namespace as the `clusters-prefix-dask-gateway-playground` Traefik `Middleware`.
 
 From the original yaml manifest, we did the following changes :
 
@@ -707,7 +740,7 @@ From the original yaml manifest, we did the following changes :
                 String("namespace", default="dask-gateway", label="Namespace"),
     ```
 
-4. Update the namespace:
+4. Update `gateway.backend.namespace`:
 
     From :
 
@@ -721,7 +754,7 @@ From the original yaml manifest, we did the following changes :
         namespace: playground
     ```
 
-5. Add the `volume` and `volumeMounts` to the dask scheduler and worker workers:
+5. Add the `volume` and `volumeMounts` to the dask scheduler and worker options:
 
     From :
     ```YAML
@@ -800,7 +833,12 @@ gateway:
             Mapping("environment", default={"S3_ENDPOINT":"{{ s3.endpoint }}","S3_REGION":"{{ s3.region }}","TEMPO_ENDPOINT":"http://alloy.monitoring.svc.cluster.local:4317", "OTEL_PYTHON_REQUESTS_TRACE_HEADERS":"0", "OTEL_PYTHON_REQUESTS_TRACE_BODY":"0"}, label="Environment variables"),
             Mapping("worker_extra_pod_config", default={"affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"node-role.kubernetes.io/access_csc","operator":"Exists"}]}]}}},"tolerations":[{"key":"role","operator":"Equal","value":"access_csc","effect":"NoSchedule"}],"volumes":[{"name":"rspython-ops-playground-01","persistentVolumeClaim":{"claimName":"rspython-ops-playground-01"}}]}, label="Worker_extra_pod_config"),
             Mapping("worker_extra_container_config", default={"envFrom":[{"secretRef":{"name":"obs"}}],"volumeMounts":[{"name":"rspython-ops-playground-01","mountPath":"/mnt/share/playground-01","readOnly":False}]}, label="Worker_extra_container_config"),
+            handler=option_handler,
         )
+    namedbackend: |
+        {% filter indent(8) %}{% include 'named_kube_backend.py' %}{% endfilter %}
+
+        c.DaskGateway.backend_class = NamedKubeBackend
 
   backend:
     imagePullSecrets:
@@ -858,279 +896,36 @@ traefik:
           - matchExpressions:
             - key: "node-role.kubernetes.io/rs_env"
               operator: Exists
-  tolerations:
-    - key: role
-      value: rs_env
-      effect: NoSchedule
-```
-
-## Dask-gateway isolation
-
-### Duplicate the app dask-gateway
-
-#### Deplicate the folder
-
-Duplicate `~/rs-workflow-env/apps/dask-gateway` to `~/rs-workflow-env/apps/dask-gateway-playground`.
-
-#### Shared volume (ReadWriteMany)
-
-We need to create a big shared volume in the namespace that will be shared between the dask scheduler and workers. It is required by some processors.
-
-To verify your Kubernetes cluster is able to create a `ReadWriteMany` volume, check if the storage class `csi-manila-nfs` exists in your Kubernetes cluster :
-
-```Bash
-kubectl get storageclasses csi-manila-nfs
-```
-
-If it's not the case, please follow the procedure to manually enable this feature : [Enable ReadWriteMany Volume](readwritemany-volume.md).
-
-### Update the values
-
-#### Change the name of the shared volume
-
-Edit the new manifest `~/rs-workflow-env/apps/dask-gateway-playground/sharedvolume.yaml` with the following content :
-
-```YAML
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: rspython-ops-playground-01
-spec:
-  accessModes:
-    - ReadWriteMany
+  replicas: 2
   resources:
+    limits:
+      memory: 256Mi
     requests:
-      storage: 3Ti
-  storageClassName: csi-manila-nfs
-```
-
-Note: the namming convention is `<cluster-name>-<user-group>-<id>`. Another valid value for the name could be `rs-dev-cluster-cs-01`.
-
-#### Replace `jupyterhub.ops` by `jupyterhub.playground`
-
-Replace `jupyterhub.ops` by `jupyterhub.playground` in the following files :
-
-- `~/rs-workflow-env/apps/dask-gateway-playground/values.yaml`
-- `~/rs-workflow-env/apps/dask-gateway-playground/ingress.yaml`
-
-For e.g. with sed :
-
-```Bash
-sed 's#jupyterhub.ops#jupyterhub.playground#g' -i ~/rs-workflow-env/apps/dask-gateway-playground/values.yaml
-```
-
-#### Replace the namespace
-
-##### kustomization.yaml
-
-Replace `namespace: dask-gateway` by `namespace: playground` in the following file :
-
-- `~/rs-workflow-env/apps/dask-gateway-playground/kustomization.yaml`
-
-For e.g. with sed :
-
-```Bash
-sed 's#namespace: dask-gateway#namespace: playground#g' -i ~/rs-workflow-env/apps/dask-gateway-playground/kustomization.yaml
-```
-
-##### values.yaml
-
-We need to disable to ability to change the namespace for the user, so the dask clusters will spawn in the same namespace as the dask gateway. That way, the dask clusters will only spawn in the user group's namespace.
-
-From the original yaml manifest, we did the following changes :
-
-1. Update the jupyterhub `apiToken` and `apiUrl` to use the playground values instead of the ops values.
-
-    From :
-
-    ```YAML
-    gateway:
-      auth:
-        type: jupyterhub
-        jupyterhub:
-          apiToken: {{ jupyterhub.ops.services.daskgateway.apitoken }}
-          apiUrl: {{ jupyterhub.ops.services.daskgateway.apiurl }}
-    ```
-
-    To :
-
-    ```YAML
-    gateway:
-      auth:
-        type: jupyterhub
-        jupyterhub:
-          apiToken: {{ jupyterhub.playground.services.daskgateway.apitoken }}
-          apiUrl: {{ jupyterhub.playground.services.daskgateway.apiurl }}
-    ```
-
-2. **Remove** in the `option_handler`:
-
-    ```YAML
-                    "namespace": options.namespace,
-    ```
-
-3. **Remove** in the `c.Backend.cluster_options`:
-
-    ```YAML
-                String("namespace", default="dask-gateway", label="Namespace"),
-    ```
-
-4. Update the namespace:
-
-    From :
-
-    ```YAML
-        namespace: dask-gateway
-    ```
-
-    To :
-
-    ```YAML
-        namespace: playground
-    ```
-
-5. Add the `volume` and `volumeMounts` to the dask scheduler and worker workers:
-
-    From :
-    ```YAML
-            Mapping("scheduler_extra_container_config", default={"readinessProbe":{"failureThreshold":3,"httpGet":{"path":"/api/health","port":8788,"scheme":"HTTP"},"periodSeconds":5,"successThreshold":1,"timeoutSeconds":15}, "imagePullPolicy":"Always"}, label="scheduler_extra_container_config"),
-            Mapping("scheduler_extra_pod_config", default={"affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"node-role.kubernetes.io/access_csc","operator":"Exists"}]}]}}},"tolerations":[{"key":"role","operator":"Equal","value":"access_csc","effect":"NoSchedule"}]}, label="Scheduler_extra_pod_config"),
-            Mapping("worker_extra_pod_config", default={"affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"node-role.kubernetes.io/access_csc","operator":"Exists"}]}]}}},"tolerations":[{"key":"role","operator":"Equal","value":"access_csc","effect":"NoSchedule"}]}, label="Worker_extra_pod_config"),
-            Mapping("worker_extra_container_config", default={"envFrom":[{"secretRef":{"name":"obs"}}]}, label="Worker_extra_container_config"),
-    ```
-
-    To :
-    ```YAML
-            Mapping("scheduler_extra_container_config", default={"readinessProbe":{"failureThreshold":3,"httpGet":{"path":"/api/health","port":8788,"scheme":"HTTP"},"periodSeconds":5,"successThreshold":1,"timeoutSeconds":15},"imagePullPolicy":"Always","volumeMounts":[{"name":"rspython-ops-playground-01","mountPath":"/mnt/share/playground-01","readOnly":False}]}, label="scheduler_extra_container_config"),
-            Mapping("scheduler_extra_pod_config", default={"affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"node-role.kubernetes.io/access_csc","operator":"Exists"}]}]}}},"tolerations":[{"key":"role","operator":"Equal","value":"access_csc","effect":"NoSchedule"}],"volumes":[{"name":"rspython-ops-playground-01","persistentVolumeClaim":{"claimName":"rspython-ops-playground-01"}}]}, label="Scheduler_extra_pod_config"),
-            Mapping("worker_extra_pod_config", default={"affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"node-role.kubernetes.io/access_csc","operator":"Exists"}]}]}}},"tolerations":[{"key":"role","operator":"Equal","value":"access_csc","effect":"NoSchedule"}],"volumes":[{"name":"rspython-ops-playground-01","persistentVolumeClaim":{"claimName":"rspython-ops-playground-01"}}]}, label="Worker_extra_pod_config"),
-            Mapping("worker_extra_container_config", default={"envFrom":[{"secretRef":{"name":"obs"}}],"volumeMounts":[{"name":"rspython-ops-playground-01","mountPath":"/mnt/share/playground-01","readOnly":False}]}, label="Worker_extra_container_config"),
-    ```
-
-**The result to put inside `~/rs-workflow-env/apps/dask-gateway-playground/values.yaml` is the following manifest**:
-
-```YAML
-gateway:
-  auth:
-    type: jupyterhub
-    jupyterhub:
-      apiToken: {{ jupyterhub.playground.services.daskgateway.apitoken }}
-      apiUrl: {{ jupyterhub.playground.services.daskgateway.apiurl }}
-  affinity:
-    nodeAffinity:
-      requiredDuringSchedulingIgnoredDuringExecution:
-        nodeSelectorTerms:
-          - matchExpressions:
-            - key: "node-role.kubernetes.io/rs_env"
-              operator: Exists
-  tolerations:
-    - key: role
-      value: rs_env
-      effect: NoSchedule
-  extraConfig:
-    clusteroptions: |
-        from dask_gateway_server.options import Options, Integer, Float, String, Mapping
-
-        def option_handler(options):
-            return {
-                "worker_cores": options.worker_cores,
-                "worker_memory": "%fG" % options.worker_memory,
-                "scheduler_core_limit": options.scheduler_core_limit,
-                "scheduler_memory_limit": "%fG" % options.scheduler_memory_limit,
-                "image": options.image,
-                "cluster_max_cores": options.cluster_max_cores,
-                "cluster_max_memory": options.cluster_max_memory,
-                "cluster_max_workers": options.cluster_max_workers,
-                "cluster_name": options.cluster_name,
-                "scheduler_extra_container_config": options.scheduler_extra_container_config,
-                "scheduler_extra_pod_annotations": options.scheduler_extra_pod_annotations,
-                "scheduler_extra_pod_config": options.scheduler_extra_pod_config,
-                "scheduler_extra_pod_labels": options.scheduler_extra_pod_labels,
-                "environment": options.environment,
-                "worker_extra_pod_config": options.worker_extra_pod_config,
-                "worker_extra_container_config": options.worker_extra_container_config,
-            }
-
-        c.Backend.cluster_options = Options(
-            Float("worker_cores", 1, min=1, max=8, label="Worker Cores"),
-            Float("worker_memory", 4, min=1, max=64, label="Worker Memory (GiB)"),
-            Float("scheduler_core_limit", 1, min=1, max=2, label="Scheduler Max Cores"),
-            Float("scheduler_memory_limit", 2, min=1, max=64, label="Scheduler Max Memory (GiB)"),
-            String("image", default="ghcr.io/rs-python/rs-infra-core-dask-gateway:latest", label="Image"),
-            Float("cluster_max_cores", 4, min=1, max=80, label="Cluster max cores"),
-            Float("cluster_max_memory", default=17179869184, min=1073741824, max=343597383680, label="Cluster max memory"),
-            Integer("cluster_max_workers", 5, min=1, max=20, label="Cluster max workers"),
-            String("cluster_name", default="MyDaskCluster", label="Cluster Name"),
-            Mapping("scheduler_extra_container_config", default={"readinessProbe":{"failureThreshold":3,"httpGet":{"path":"/api/health","port":8788,"scheme":"HTTP"},"periodSeconds":5,"successThreshold":1,"timeoutSeconds":15},"imagePullPolicy":"Always","volumeMounts":[{"name":"rspython-ops-playground-01","mountPath":"/mnt/share/playground-01","readOnly":False}]}, label="scheduler_extra_container_config"),
-            Mapping("scheduler_extra_pod_annotations", default={"usage":"unknown","access":"internal"}, label="Scheduler_extra_pod_annotations"),
-            Mapping("scheduler_extra_pod_config", default={"affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"node-role.kubernetes.io/access_csc","operator":"Exists"}]}]}}},"tolerations":[{"key":"role","operator":"Equal","value":"access_csc","effect":"NoSchedule"}],"volumes":[{"name":"rspython-ops-playground-01","persistentVolumeClaim":{"claimName":"rspython-ops-playground-01"}}]}, label="Scheduler_extra_pod_config"),
-            Mapping("scheduler_extra_pod_labels", default={"user":"unknown","team":"unknown","cluster_name":"MyDaskCluster"}, label="Scheduler_extra_pod_labels"),
-            Mapping("environment", default={"S3_ENDPOINT":"{{ s3.endpoint }}","S3_REGION":"{{ s3.region }}","TEMPO_ENDPOINT":"http://alloy.monitoring.svc.cluster.local:4317", "OTEL_PYTHON_REQUESTS_TRACE_HEADERS":"0", "OTEL_PYTHON_REQUESTS_TRACE_BODY":"0"}, label="Environment variables"),
-            Mapping("worker_extra_pod_config", default={"affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"node-role.kubernetes.io/access_csc","operator":"Exists"}]}]}}},"tolerations":[{"key":"role","operator":"Equal","value":"access_csc","effect":"NoSchedule"}],"volumes":[{"name":"rspython-ops-playground-01","persistentVolumeClaim":{"claimName":"rspython-ops-playground-01"}}]}, label="Worker_extra_pod_config"),
-            Mapping("worker_extra_container_config", default={"envFrom":[{"secretRef":{"name":"obs"}}],"volumeMounts":[{"name":"rspython-ops-playground-01","mountPath":"/mnt/share/playground-01","readOnly":False}]}, label="Worker_extra_container_config"),
-        )
-
-  backend:
-    imagePullSecrets:
-    - name: ghcr-k8s
-    namespace: playground
-    scheduler:
-      extraPodConfig:
-        affinity:
-          nodeAffinity:
-            requiredDuringSchedulingIgnoredDuringExecution:
-              nodeSelectorTerms:
-                - matchExpressions:
-                  - key: "node-role.kubernetes.io/rs_env"
-                    operator: Exists
-        tolerations:
-          - key: role
-            value: rs_env
-            effect: NoSchedule
-    worker:
-      extraPodConfig:
-        affinity:
-          nodeAffinity:
-            requiredDuringSchedulingIgnoredDuringExecution:
-              nodeSelectorTerms:
-                - matchExpressions:
-                  - key: "node-role.kubernetes.io/rs_env"
-                    operator: Exists
-        tolerations:
-          - key: role
-            value: rs_env
-            effect: NoSchedule
-
-controller:
-  affinity:
-    nodeAffinity:
-      requiredDuringSchedulingIgnoredDuringExecution:
-        nodeSelectorTerms:
-          - matchExpressions:
-            - key: "node-role.kubernetes.io/rs_env"
-              operator: Exists
-  tolerations:
-    - key: role
-      value: rs_env
-      effect: NoSchedule
-
-traefik:
-  additionalArguments:
-    - --providers.kubernetescrd.allowcrossnamespace=false
-  service:
-    type: ClusterIP
-  affinity:
-    nodeAffinity:
-      requiredDuringSchedulingIgnoredDuringExecution:
-        nodeSelectorTerms:
-          - matchExpressions:
-            - key: "node-role.kubernetes.io/rs_env"
-              operator: Exists
+      cpu: 100m
+      memory: 256Mi
   tolerations:
     - key: role
       value: rs_env
       effect: NoSchedule
 ```
+
+### Verify the isolated Dask Gateway after deployment
+
+After deploying `dask-gateway-playground`, verify that:
+
+1. **Cluster-scoped RBAC resources are distinct** (and the existing `dask-gateway` bindings still point to the `dask-gateway` namespace):
+   ```Bash
+   kubectl get clusterrolebinding -o custom-columns='NAME:.metadata.name,SA_NS:.subjects[0].namespace' | grep dask-gateway
+   ```
+2. **The controller `ConfigMap` references the middleware in `playground`** (not `dask-gateway`):
+   ```Bash
+   kubectl get cm controller-dask-gateway-playground -n playground \
+     -o jsonpath='{.data.dask_gateway_config\.py}' | grep -A 3 proxy_web_middlewares
+   ```
+3. **Traefik reports no cross-namespace middleware errors** in `playground` or `dask-gateway`:
+   ```Bash
+   kubectl logs -n playground -l app.kubernetes.io/component=traefik --tail=100
+   ```
 
 ## Deploy the apps
 
