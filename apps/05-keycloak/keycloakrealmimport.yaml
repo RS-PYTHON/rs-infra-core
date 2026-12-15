@@ -929,6 +929,7 @@ spec:
           - roles
           - good-service
           - email
+          - kc-admin-api
         optionalClientScopes:
           - address
           - phone
@@ -1030,6 +1031,7 @@ spec:
           - roles
           - good-service
           - email
+          - kc-admin-api
         optionalClientScopes:
           - address
           - phone
@@ -1856,6 +1858,7 @@ spec:
           - profile
           - good-service
           - email
+          - kc-admin-api
         optionalClientScopes:
           - address
           - phone
@@ -1866,6 +1869,21 @@ spec:
           configure: true
           manage: true
     clientScopes:
+      - name: kc-admin-api
+        description: Grants access to the Keycloak Admin REST API by adding its required audience to the token
+        protocol: openid-connect
+        attributes:
+          include.in.token.scope: "true"
+          display.on.consent.screen: "false"
+        protocolMappers:
+          - name: admin-api-audience
+            protocol: openid-connect
+            protocolMapper: oidc-admin-api-audience-mapper
+            consentRequired: false
+            config:
+              introspection.token.claim: "true"
+              lightweight.claim: "true"
+              access.token.claim: "true"
       - name: acr
         description: OpenID Connect scope for add acr (authentication context class
           reference) to the token
