@@ -13,6 +13,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) 
 >- **Fixed** for any bug fixes.
 >- **Security** in case of vulnerabilities.
 
+## [1.0a17] - 2026-12-17
+
+### Added
+
+- [PR#378](https://github.com/RS-PYTHON/rs-infra-core/pull/378) : Create Default StorageClass in Retain Mode
+
+### Changed
+
+- [PR#380](https://github.com/RS-PYTHON/rs-infra-core/pull/380) : Let Renovate update the SeaweedFS version
+
+### Fixed
+
+- [PR#377](https://github.com/RS-PYTHON/rs-infra-core/pull/377) : Ignore AVD-KSV-0046 in .trivyignore for readonly ClusterRole
+
+### Security
+
+- [PR#382](https://github.com/RS-PYTHON/rs-infra-core/pull/382) : Upgrade Keycloak and Keycloak Operator to 26.8.3 (CVE-2026-114938)
+
 ## [1.0a16] - 2026-11-22
 
 ### Added
