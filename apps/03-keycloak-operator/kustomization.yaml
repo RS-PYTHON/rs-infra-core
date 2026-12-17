@@ -15,7 +15,7 @@
 namespace: iam
 
 resources:
-- https://raw.githubusercontent.com/keycloak/keycloak-k8s-resources/refs/tags/26.5.7/kubernetes/kubernetes.yml
+- https://raw.githubusercontent.com/keycloak/keycloak-k8s-resources/refs/tags/26.8.3/kubernetes/kubernetes.yml
 
 patchesStrategicMerge:
 - operator-node-affinity-patch.yaml

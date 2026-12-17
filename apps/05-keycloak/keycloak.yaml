@@ -33,12 +33,12 @@ spec:
   http:
     httpEnabled: true
     httpPort: 8080
+  proxy:
+    headers: "{{ keycloak.proxy.headers }}"
   ingress:
     enabled: false
   instances: {{ keycloak.replicaCount }}
   additionalOptions:
-    - name: proxy-headers
-      value: "{{ keycloak.proxy.headers }}"
     - name: log-level
       value: "{{ keycloak.logLevel }}"
     - name: metrics-enabled

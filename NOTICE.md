@@ -46,10 +46,10 @@ Below are all the FOSS (Free and open-source software) used and their respective
 - Keycloak
   - Helm chart: *None*
   - Container image(s)
-    - quay.io/keycloak/keycloak:26.5.7
-      - License: [Apache License 2.0](https://github.com/keycloak/keycloak/blob/26.5.7/LICENSE.txt)
-    - quay.io/keycloak/keycloak-operator:26.5.7
-      - License: [Apache License 2.0](https://github.com/keycloak/keycloak/blob/26.5.7/LICENSE.txt)
+    - quay.io/keycloak/keycloak:26.8.3
+      - License: [Apache License 2.0](https://github.com/keycloak/keycloak/blob/26.8.3/LICENSE.txt)
+    - quay.io/keycloak/keycloak-operator:26.8.3
+      - License: [Apache License 2.0](https://github.com/keycloak/keycloak/blob/26.8.3/LICENSE.txt)
 
 - kube-prometheus-stack
   - Custom Resource Definitions
