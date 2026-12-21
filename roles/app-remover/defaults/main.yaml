@@ -16,3 +16,6 @@
 # /!\ DO NOT FORGET TO DELETE THIS TEMPORARY FOLDER MANUALLY AFTER DEBUGGGING
 # AS IT MAY CONTAINS SENSITIVE DATA.
 debug: false
+
+# Timeout for kubectl delete operations during application removal
+delete_timeout: "180s"

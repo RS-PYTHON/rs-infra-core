@@ -151,8 +151,33 @@ jobs:
           conda run -n rspy --no-capture-output env PYTHONUNBUFFERED=1 ANSIBLE_FORCE_COLOR=1 ansible-playbook remove_apps.yaml -i inventory/mycluster/hosts.yaml -e '{"app": "'keycloak'", "force_delete": true}'
         shell: bash
       - name: Undeploy Envoy Gateway (for real)
+        timeout-minutes: 5
         run: |
-          conda run -n rspy --no-capture-output env PYTHONUNBUFFERED=1 ANSIBLE_FORCE_COLOR=1 ansible-playbook remove_apps.yaml -i inventory/mycluster/hosts.yaml -e '{"app": "'envoy-gateway'", "force_delete": true}'
+          set -euo pipefail
+          conda run -n rspy --no-capture-output env PYTHONUNBUFFERED=1 ANSIBLE_FORCE_COLOR=1 ansible-playbook remove_apps.yaml -i inventory/mycluster/hosts.yaml -e '{"app": "envoy-gateway", "force_delete": true}'
+
+          # Verify Envoy Gateway resources (including GatewayClass with finalizer) are gone
+          if kubectl get gatewayclass envoy-gateway >/dev/null 2>&1; then
+            echo "❌ GatewayClass/envoy-gateway still exists after uninstall"
+            kubectl get gatewayclass envoy-gateway -o yaml
+            exit 1
+          fi
+          for res in \
+            "gateway/envoy" \
+            "envoyproxy/envoy" \
+            "httproute/global-http-to-https-redirect" \
+            "deployment/envoy-gateway"; do
+            if kubectl -n envoy-gateway get "$res" >/dev/null 2>&1; then
+              echo "❌ $res still exists in namespace envoy-gateway after uninstall"
+              exit 1
+            fi
+          done
+          leftover="$(kubectl -n envoy-gateway get deployments,services -o name)"
+          if [ -n "$leftover" ]; then
+            echo "❌ Leftover deployments/services in namespace envoy-gateway:"
+            echo "$leftover"
+            exit 1
+          fi
         shell: bash
       - name: 🩺 Kubernetes diagnostics
         if: always()
