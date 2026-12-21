@@ -140,7 +140,18 @@
 
     - name: "{{ package_name }} - {{ app_name }} | Remove resources"
       shell: |
-        kubectl delete -f {{ tmp_manifest.path }} -l app.kubernetes.io/instance={{ app_name }}
+        set -euo pipefail
+        # Delete Custom Resources first and wait while their controller and RBAC are still running,
+        # so controllers (e.g. Envoy Gateway) can cleanly remove finalizers before being terminated.
+        crs_manifest="$(mktemp --suffix=.yaml)"
+        trap 'rm -f "$crs_manifest"' EXIT
+        yq eval 'select(.apiVersion != null and (.apiVersion | test("^(v1|(apps|batch|autoscaling|policy|rbac\\.authorization\\.k8s\\.io|networking\\.k8s\\.io|storage\\.k8s\\.io|scheduling\\.k8s\\.io|coordination\\.k8s\\.io|discovery\\.k8s\\.io|admissionregistration\\.k8s\\.io|apiextensions\\.k8s\\.io|apiregistration\\.k8s\\.io|certificates\\.k8s\\.io|node\\.k8s\\.io|events\\.k8s\\.io|flowcontrol\\.apiserver\\.k8s\\.io|authentication\\.k8s\\.io|authorization\\.k8s\\.io|resource\\.k8s\\.io)/)") | not))' {{ tmp_manifest.path }} > "$crs_manifest"
+        if [ -s "$crs_manifest" ]; then
+          kubectl delete -f "$crs_manifest" -l app.kubernetes.io/instance={{ app_name }} --ignore-not-found=true
+        fi
+        kubectl delete -f {{ tmp_manifest.path }} -l app.kubernetes.io/instance={{ app_name }} --ignore-not-found=true
+      args:
+        executable: /bin/bash
       register: result
       delegate_to: bastion
       when: force_delete | default(false) or confirmation.user_input == "YES"
