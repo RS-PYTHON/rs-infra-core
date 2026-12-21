@@ -24,7 +24,7 @@
   vars:
     app_name: "{{ app_dir | basename | regex_search('^[0-9-]*([\\w-]+)', '\\1') | first }}"
     regex: '.+/[\w-]+[\w\.-]+$'
-  loop: "{{  result.files | sort(attribute='path') | map(attribute='path') | map('regex_search', regex) }}"
+  loop: "{{  result.files | sort(attribute='path', reverse=True) | map(attribute='path') | map('regex_search', regex) }}"
   loop_control:
     loop_var: "app_dir"
   when: app is undefined or app == app_name
